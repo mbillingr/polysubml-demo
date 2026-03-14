@@ -151,15 +151,18 @@ FuncType: ast::TypeExpr = {
     }
 }
 
+Tapp: ast::TypeExpr = "(" <Ident> <SType+> ")" => ast::TypeExpr::app(<>);
+
 Type = {
     NoFunType,
     FuncType,
+    Tapp,
     "rec" <Ident> "=" <Box<SType>> => ast::TypeExpr::RecursiveDef(<>),
 }
 SType = Spanned<Type>;
 
 
-TypeDef = "type" <Ident> "=" <SType>;
+TypeDef = "type" <Ident> <Spanned<Ident>*> "=" <SType>;
 
 
 
@@ -507,7 +510,7 @@ SExpr = Spanned<Expr>;
 Statement: ast::Statement = {
     <LetLHS> => ast::Statement::LetDef(<>),
     <LetRecLHS> => ast::Statement::LetRecDef(<>),
-    <TypeDef> => ast::Statement::TypeDef(<>),
+    Spanned<TypeDef> => ast::Statement::TypeDef(<>),
     <SNoSemiExpr> => ast::Statement::Expr(<>),
     "print" <SepListOpt<SCompareExpr, ",">> => ast::Statement::Println(<>),
     => ast::Statement::Empty,

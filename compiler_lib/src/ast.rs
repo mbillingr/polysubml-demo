@@ -95,6 +95,7 @@ pub enum TypeExpr {
     Func(Box<STypeExpr>, Box<STypeExpr>),
     Hole,
     Ident(StringId),
+    Tapp(StringId, Vec<STypeExpr>),
     Poly(Vec<TypeParam>, Box<STypeExpr>, PolyKind),
     Record(Vec<KeyPairType>),
     RecursiveDef(StringId, Box<STypeExpr>),
@@ -103,13 +104,19 @@ pub enum TypeExpr {
 }
 pub type STypeExpr = Spanned<TypeExpr>;
 
+impl TypeExpr {
+    pub fn app(t: StringId, args: Vec<STypeExpr>) -> Self {
+        TypeExpr::Tapp(t, args)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Statement {
     Empty,
     Expr(SExpr),
     LetDef(LetDefinition),
     LetRecDef(Vec<LetRecDefinition>),
-    TypeDef((StringId, STypeExpr)),
+    TypeDef(Spanned<(StringId, Vec<Spanned<StringId>>, STypeExpr)>),
     Println(Vec<SExpr>),
 }
 

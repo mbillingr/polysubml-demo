@@ -11,8 +11,8 @@ use crate::ast::TypeParam;
 use crate::core::*;
 use crate::instantiate::InstantionContext;
 use crate::instantiate::Substitutions;
-use crate::spans::Span;
 use crate::spans::SpannedError as SyntaxError;
+use crate::spans::{Span, Spanned};
 use crate::type_errors::HoleSrc;
 use crate::typeck::Bindings;
 use crate::unwindmap::UnwindMap;
@@ -26,6 +26,7 @@ type Result<T> = std::result::Result<T, SyntaxError>;
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SourceLoc(Span);
 
+#[derive(Clone, Debug)]
 enum ParsedTypeHead {
     Case(HashMap<StringId, (Span, RcParsedType)>),
     Func(RcParsedType, RcParsedType),
@@ -66,7 +67,7 @@ impl PolyDeps {
     }
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Debug)]
 struct PolyAndRecDeps {
     poly: PolyDeps,
     rec: PolyDeps,
@@ -372,13 +373,20 @@ fn flip(k: &JoinKind) -> JoinKind {
     }
 }
 
+pub struct LazyType {
+    ty_params: Vec<Spanned<StringId>>,
+    tyexpr: ast::STypeExpr,
+    span: Span,
+}
+
 enum TypeVar {
     Rec(SourceLoc),
     Param(VarSpec),
+    Bound(RcParsedType),
 }
 pub struct TypeParser<'a> {
     global_types: &'a UnwindMap<StringId, TypeCtorInd>,
-    global_tdefs: &'a UnwindMap<StringId, ParsedTypeSig>, // experimental addon for user-defined types
+    global_tdefs: &'a UnwindMap<StringId, LazyType>, // experimental addon for user-defined types
     local_types: UnwindMap<StringId, TypeVar>,
 
     // If loc isn't allowed in either kind, remove it from the map
@@ -387,10 +395,7 @@ pub struct TypeParser<'a> {
     join_allowed: HashMap<SourceLoc, JoinKind>,
 }
 impl<'a> TypeParser<'a> {
-    pub fn new(
-        global_types: &'a UnwindMap<StringId, TypeCtorInd>,
-        global_tdefs: &'a UnwindMap<StringId, ParsedTypeSig>,
-    ) -> Self {
+    pub fn new(global_types: &'a UnwindMap<StringId, TypeCtorInd>, global_tdefs: &'a UnwindMap<StringId, LazyType>) -> Self {
         Self {
             global_types,
             global_tdefs,
@@ -468,7 +473,7 @@ impl<'a> TypeParser<'a> {
     fn parse_type_sub(&mut self, tyexpr: &ast::STypeExpr) -> Result<RcParsedType> {
         use ast::TypeExpr::*;
         let mut deps = PolyAndRecDeps::default();
-        let span = tyexpr.1;
+        let mut span = tyexpr.1;
         let head = match &tyexpr.0 {
             Bot => ParsedTypeHead::Bot,
             Case(cases) => {
@@ -521,11 +526,44 @@ impl<'a> TypeParser<'a> {
                             deps.poly.0.insert(spec.loc);
                             ParsedTypeHead::PolyVar(spec)
                         }
+                        TypeVar::Bound(ty) => {
+                            deps.add(ty.clone());
+                            let (d, s, t) = (**ty).clone();
+                            span = s;
+                            t
+                        }
                     }
-                } else if let Some(ParsedTypeSig(t)) = self.global_tdefs.get(s) {
-                    return Ok(t.clone());
+                } else if let Some(lt) = self.global_tdefs.get(s) {
+                    if !lt.ty_params.is_empty() {
+                        return Err(SyntaxError::new1("SyntaxError: Generic type must be fully applied", span));
+                    }
+
+                    let loc = SourceLoc(lt.span);
+                    return self.parse_type_sub(&lt.tyexpr);
                 } else if let Some(&ty) = self.global_types.get(s) {
                     ParsedTypeHead::Simple(ty)
+                } else {
+                    return Err(SyntaxError::new1("SyntaxError: Undefined type or type constructor", span));
+                }
+            }
+            &Tapp(ref t, ref args) => {
+                if let Some(lt) = self.global_tdefs.get(t) {
+                    assert_eq!(args.len(), lt.ty_params.len());
+
+                    let mark = self.local_types.unwind_point();
+
+                    for (&(name, span), tx) in lt.ty_params.iter().zip(args.iter()) {
+                        let tx_ = deps.add(self.parse_type_sub(tx)?);
+                        self.local_types.insert(name, TypeVar::Bound(tx_));
+                    }
+
+                    let ret_type = deps.add(self.parse_type_sub(&lt.tyexpr)?);
+
+                    self.local_types.unwind(mark);
+
+                    let (a, b, c) = Rc::try_unwrap(ret_type).unwrap();
+
+                    c
                 } else {
                     return Err(SyntaxError::new1("SyntaxError: Undefined type or type constructor", span));
                 }
@@ -716,6 +754,10 @@ impl<'a> TypeParser<'a> {
         let mut out = ParsedBindings::default();
         let ty = self.parse_let_pattern_sub(pat, &mut out, no_typed_var_allowed)?;
         Ok(ParsedLetPattern(ty, out))
+    }
+
+    pub fn parse_type_sig(&mut self, ty_params: Vec<Spanned<StringId>>, tyexpr: ast::STypeExpr, span: Span) -> LazyType {
+        LazyType { ty_params, tyexpr, span }
     }
 
     pub fn parse_func_sig(

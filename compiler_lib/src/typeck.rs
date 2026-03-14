@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast;
-use crate::ast::{StringId, TypeExpr};
+use crate::ast::{StringId, TypeExpr, TypeParam};
 use crate::core::*;
-use crate::parse_types::TypeParser;
+use crate::parse_types::{LazyType, TypeParser};
 use crate::parse_types::{ParsedTypeSig, TreeMaterializerState};
 use crate::spans::{Span, Spanned, SpannedError as SyntaxError};
 use crate::type_errors::HoleSrc;
@@ -21,7 +21,7 @@ type BindingsUnwindPoint = (UnwindPoint, UnwindPoint, UnwindPoint, ScopeLvl);
 pub struct Bindings {
     pub vars: UnwindMap<StringId, Value>,
     pub types: UnwindMap<StringId, TypeCtorInd>,
-    pub tdefs: UnwindMap<StringId, ParsedTypeSig>,
+    pub tdefs: UnwindMap<StringId, LazyType>,
     pub scopelvl: ScopeLvl,
 }
 impl Bindings {
@@ -98,8 +98,15 @@ impl TypeckState {
         new
     }
 
-    fn define_user_type(&mut self, name: StringId, tyexpr: &ast::STypeExpr) -> Result<()> {
-        let temp = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_type(tyexpr)?;
+    fn define_user_type(
+        &mut self,
+        name: StringId,
+        ty_params: Vec<Spanned<StringId>>,
+        tyexpr: &ast::STypeExpr,
+        span: Span,
+    ) -> Result<()> {
+        let mut tp = TypeParser::new(&self.bindings.types, &self.bindings.tdefs);
+        let temp = tp.parse_type_sig(ty_params, tyexpr.clone(), span);
         self.bindings.tdefs.insert(name, temp);
         Ok(())
     }
@@ -557,8 +564,8 @@ impl TypeckState {
             LetRecDef(defs) => {
                 self.check_let_rec_defs(strings, defs)?;
             }
-            TypeDef((name, tyexpr)) => {
-                self.define_user_type(*name, tyexpr)?;
+            TypeDef(((name, tps, tyexpr), span)) => {
+                self.define_user_type(*name, tps.clone(), tyexpr, *span)?;
             }
             Println(exprs) => {
                 for expr in exprs {
