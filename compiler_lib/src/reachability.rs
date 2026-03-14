@@ -21,7 +21,7 @@ impl<K: Eq + std::hash::Hash + Clone, V> OrderedMap<K, V> {
         old
     }
 
-    fn iter_keys(&self) -> std::slice::Iter<K> {
+    fn iter_keys(&self) -> std::slice::Iter<'_, K> {
         self.keys.iter()
     }
 

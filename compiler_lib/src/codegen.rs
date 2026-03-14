@@ -357,6 +357,7 @@ fn compile_statement(ctx: &mut Context<'_>, exprs: &mut Vec<js::Expr>, stmt: &as
                 exprs.push(js::assign(lhs, rhs, dont_optimize));
             }
         }
+        TypeDef((name, ty)) => {}
         Println(args) => {
             let args = args.iter().map(|expr| compile(ctx, expr)).collect();
             exprs.push(js::println(args));

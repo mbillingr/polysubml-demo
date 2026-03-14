@@ -3,11 +3,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::ast;
-use crate::ast::StringId;
+use crate::ast::{StringId, TypeExpr};
 use crate::core::*;
-use crate::parse_types::TreeMaterializerState;
 use crate::parse_types::TypeParser;
-use crate::spans::SpannedError as SyntaxError;
+use crate::parse_types::{ParsedTypeSig, TreeMaterializerState};
+use crate::spans::{Span, Spanned, SpannedError as SyntaxError};
 use crate::type_errors::HoleSrc;
 use crate::unwindmap::UnwindMap;
 use crate::unwindmap::UnwindPoint;
@@ -17,34 +17,45 @@ use VTypeHead::*;
 
 type Result<T> = std::result::Result<T, SyntaxError>;
 
-type BindingsUnwindPoint = (UnwindPoint, UnwindPoint, ScopeLvl);
+type BindingsUnwindPoint = (UnwindPoint, UnwindPoint, UnwindPoint, ScopeLvl);
 pub struct Bindings {
     pub vars: UnwindMap<StringId, Value>,
     pub types: UnwindMap<StringId, TypeCtorInd>,
+    pub tdefs: UnwindMap<StringId, ParsedTypeSig>,
     pub scopelvl: ScopeLvl,
 }
 impl Bindings {
     fn new() -> Self {
+        let types = UnwindMap::new();
+        let tdefs = UnwindMap::new();
         Self {
             vars: UnwindMap::new(),
-            types: UnwindMap::new(),
+            types,
+            tdefs,
             scopelvl: ScopeLvl(0),
         }
     }
 
     fn unwind_point(&mut self) -> BindingsUnwindPoint {
-        (self.vars.unwind_point(), self.types.unwind_point(), self.scopelvl)
+        (
+            self.vars.unwind_point(),
+            self.types.unwind_point(),
+            self.tdefs.unwind_point(),
+            self.scopelvl,
+        )
     }
 
     fn unwind(&mut self, n: BindingsUnwindPoint) {
         self.vars.unwind(n.0);
         self.types.unwind(n.1);
-        self.scopelvl = n.2;
+        self.tdefs.unwind(n.2);
+        self.scopelvl = n.3;
     }
 
     fn make_permanent(&mut self, n: BindingsUnwindPoint) {
         self.vars.make_permanent(n.0);
         self.types.make_permanent(n.1);
+        self.tdefs.make_permanent(n.2);
     }
 }
 
@@ -81,19 +92,27 @@ impl TypeckState {
         for (i, ty) in new.core.type_ctors.iter().enumerate() {
             new.bindings.types.insert(ty.name, TypeCtorInd(i));
         }
+
         new.bindings.make_permanent(n);
 
         new
     }
 
+    fn define_user_type(&mut self, name: StringId, tyexpr: &ast::STypeExpr) -> Result<()> {
+        let temp = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_type(tyexpr)?;
+        self.bindings.tdefs.insert(name, temp);
+        Ok(())
+    }
+
     fn parse_type_signature(&mut self, tyexpr: &ast::STypeExpr) -> Result<(Value, Use)> {
-        let temp = TypeParser::new(&self.bindings.types).parse_type(tyexpr)?;
+        let temp = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_type(tyexpr)?;
         let mut mat = TreeMaterializerState::new(self.bindings.scopelvl);
         Ok(mat.with(&mut self.core).add_type(temp))
     }
 
     fn process_let_pattern(&mut self, pat: &ast::LetPattern, no_typed_var_allowed: bool) -> Result<Use> {
-        let temp = TypeParser::new(&self.bindings.types).parse_let_pattern(pat, no_typed_var_allowed)?;
+        let temp =
+            TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_let_pattern(pat, no_typed_var_allowed)?;
         let mut mat = TreeMaterializerState::new(self.bindings.scopelvl);
         Ok(mat.with(&mut self.core).add_pattern(temp, &mut self.bindings))
     }
@@ -301,7 +320,7 @@ impl TypeckState {
                 ))
             }
             FuncDef(e) => {
-                let parsed = TypeParser::new(&self.bindings.types).parse_func_sig(
+                let parsed = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_func_sig(
                     &e.type_params,
                     &e.param,
                     e.return_type.as_ref(),
@@ -380,8 +399,8 @@ impl TypeckState {
                     }
 
                     if *mutable {
-                        let temp =
-                            TypeParser::new(&self.bindings.types).parse_type_or_hole(type_annot.as_ref(), *name_span)?;
+                        let temp = TypeParser::new(&self.bindings.types, &self.bindings.tdefs)
+                            .parse_type_or_hole(type_annot.as_ref(), *name_span)?;
                         let mut mat = TreeMaterializerState::new(self.bindings.scopelvl);
                         let (v, u) = mat.with(&mut self.core).add_type(temp);
 
@@ -445,7 +464,7 @@ impl TypeckState {
             };
         }
 
-        let parsed = TypeParser::new(&self.bindings.types).parse_let_pattern(lhs, false)?;
+        let parsed = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_let_pattern(lhs, false)?;
         let mut mat = TreeMaterializerState::new(self.bindings.scopelvl);
 
         // Important: The RHS of a let needs to be evaluated *before* we add the bindings from the LHS
@@ -470,7 +489,7 @@ impl TypeckState {
         for &(name, (ref expr, span)) in defs.iter() {
             match expr {
                 ast::Expr::FuncDef(e) => {
-                    let parsed = TypeParser::new(&self.bindings.types).parse_func_sig(
+                    let parsed = TypeParser::new(&self.bindings.types, &self.bindings.tdefs).parse_func_sig(
                         &e.type_params,
                         &e.param,
                         e.return_type.as_ref(),
@@ -537,6 +556,9 @@ impl TypeckState {
             }
             LetRecDef(defs) => {
                 self.check_let_rec_defs(strings, defs)?;
+            }
+            TypeDef((name, tyexpr)) => {
+                self.define_user_type(*name, tyexpr)?;
             }
             Println(exprs) => {
                 for expr in exprs {

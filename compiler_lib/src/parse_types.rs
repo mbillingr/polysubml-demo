@@ -378,6 +378,7 @@ enum TypeVar {
 }
 pub struct TypeParser<'a> {
     global_types: &'a UnwindMap<StringId, TypeCtorInd>,
+    global_tdefs: &'a UnwindMap<StringId, ParsedTypeSig>, // experimental addon for user-defined types
     local_types: UnwindMap<StringId, TypeVar>,
 
     // If loc isn't allowed in either kind, remove it from the map
@@ -386,9 +387,13 @@ pub struct TypeParser<'a> {
     join_allowed: HashMap<SourceLoc, JoinKind>,
 }
 impl<'a> TypeParser<'a> {
-    pub fn new(global_types: &'a UnwindMap<StringId, TypeCtorInd>) -> Self {
+    pub fn new(
+        global_types: &'a UnwindMap<StringId, TypeCtorInd>,
+        global_tdefs: &'a UnwindMap<StringId, ParsedTypeSig>,
+    ) -> Self {
         Self {
             global_types,
+            global_tdefs,
             local_types: UnwindMap::new(),
             join_allowed: HashMap::new(),
         }
@@ -517,6 +522,8 @@ impl<'a> TypeParser<'a> {
                             ParsedTypeHead::PolyVar(spec)
                         }
                     }
+                } else if let Some(ParsedTypeSig(t)) = self.global_tdefs.get(s) {
+                    return Ok(t.clone());
                 } else if let Some(&ty) = self.global_types.get(s) {
                     ParsedTypeHead::Simple(ty)
                 } else {

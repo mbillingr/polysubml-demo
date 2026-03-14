@@ -159,6 +159,9 @@ Type = {
 SType = Spanned<Type>;
 
 
+TypeDef = "type" <Ident> "=" <SType>;
+
+
 
 //////////////////////////////////////////////////////////////////////
 // Expressions ///////////////////////////////////////////////////////
@@ -504,6 +507,7 @@ SExpr = Spanned<Expr>;
 Statement: ast::Statement = {
     <LetLHS> => ast::Statement::LetDef(<>),
     <LetRecLHS> => ast::Statement::LetRecDef(<>),
+    <TypeDef> => ast::Statement::TypeDef(<>),
     <SNoSemiExpr> => ast::Statement::Expr(<>),
     "print" <SepListOpt<SCompareExpr, ",">> => ast::Statement::Println(<>),
     => ast::Statement::Empty,

@@ -4,7 +4,7 @@ use std::error;
 use std::fmt;
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
-pub struct Span(usize);
+pub struct Span(pub usize);
 
 pub type Spanned<T> = (T, Span);
 
@@ -87,7 +87,7 @@ pub struct SpanManager {
     spans: Vec<(usize, usize, usize)>,
 }
 impl SpanManager {
-    pub fn add_source(&mut self, source: String) -> SpanMaker {
+    pub fn add_source(&mut self, source: String) -> SpanMaker<'_> {
         let i = self.sources.len();
         self.sources.push(Source::new(source));
         SpanMaker {

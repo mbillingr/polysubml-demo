@@ -109,6 +109,7 @@ pub enum Statement {
     Expr(SExpr),
     LetDef(LetDefinition),
     LetRecDef(Vec<LetRecDefinition>),
+    TypeDef((StringId, STypeExpr)),
     Println(Vec<SExpr>),
 }
 
